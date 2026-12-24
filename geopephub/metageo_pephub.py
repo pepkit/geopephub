@@ -272,8 +272,14 @@ def _upload_gse_project(
             else:
                 tag = "default"
             try:
+                # pepdbagent takes a peprs project or a dictionary, not a peppy project
+                pep = project_dict[prj_name].to_dict(extended=True, orient="records")
                 agent.project.create(
-                    project=project_dict[prj_name],
+                    project={
+                        "config": pep["_config"],
+                        "samples": pep["_sample_dict"],
+                        "subsamples": pep["_subsample_list"],
+                    },
                     namespace=target,
                     name=pep_name,
                     tag=tag,
