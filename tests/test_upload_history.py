@@ -2,14 +2,20 @@
 
 from unittest import mock
 
+import pandas as pd
+import peppy
+from pepdbagent.models import ProjectDict
+
 from geopephub import metageo_pephub
 from geopephub.metageo_pephub import _upload_gse_project
 
+SAMPLES = [{"sample_name": "gsm1", "code": "007"}, {"sample_name": "gsm2", "code": ""}]
 
-class FakeProject:
-    """Stand-in for the project geofetch returns."""
 
-    description = "Data from GEO"
+def make_project():
+    """A project like the ones geofetch returns."""
+    config = {"pep_version": "2.1.0", "description": "Data from GEO"}
+    return peppy.Project().from_pandas(pd.DataFrame(SAMPLES), config=config)
 
 
 def run_one_upload():
@@ -20,7 +26,7 @@ def run_one_upload():
     log_model_dict = {"GSE100000": gse_log}
 
     with mock.patch.object(metageo_pephub, "geofetch"), mock.patch.object(
-        metageo_pephub, "run_geofetch", return_value={"gse100000_default": FakeProject()}
+        metageo_pephub, "run_geofetch", return_value={"gse100000_default": make_project()}
     ), mock.patch.object(
         metageo_pephub, "add_link_to_description", side_effect=lambda gse, pep: pep
     ):
@@ -44,3 +50,12 @@ def test_bulk_upload_still_overwrites():
     agent, _ = run_one_upload()
 
     assert agent.project.create.call_args.kwargs["overwrite"] is True
+
+
+def test_bulk_upload_sends_a_dictionary_pepdbagent_accepts():
+    """pepdbagent refuses a peppy project, so the uploader sends its contents."""
+    agent, _ = run_one_upload()
+
+    sent = ProjectDict(**agent.project.create.call_args.kwargs["project"])
+    assert sent.sample_dict == SAMPLES
+    assert sent.config["description"] == "Data from GEO"
