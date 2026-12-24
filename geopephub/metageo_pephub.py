@@ -3,13 +3,12 @@ import pepdbagent
 from typing import NoReturn, Dict
 import datetime
 import logging
+from importlib.metadata import version
 
 # from update_status import UploadStatusConnection
 
 from sqlalchemy.exc import NoResultFound
 from datetime import timedelta
-
-import peppy
 
 from geopephub.const import LAST_UPDATE_DATES, BEDBASE_MAX_SIZE, ACCBASE_FINDER_FILTER, ACCBASE_MAX_SIZE
 from geopephub.utils import get_agent, get_base_db_engine
@@ -41,7 +40,7 @@ def add_to_queue_by_period(
     _LOGGER.info(f"Time now: {time_now}")
     _LOGGER.info(f"geofetch version: {geofetch.__version__}")
     _LOGGER.info(f"pepdbagent version: {pepdbagent.__version__}")
-    _LOGGER.info(f"peppy version: {peppy.__version__}")
+    _LOGGER.info(f"peprs version: {version('peprs')}")
 
     today_date_str = end_period
     start_date_str = start_period
@@ -137,7 +136,7 @@ def upload_queued_projects(
     _LOGGER.info(f"Time now: {time_now}")
     _LOGGER.info(f"geofetch version: {geofetch.__version__}")
     _LOGGER.info(f"pepdbagent version: {pepdbagent.__version__}")
-    _LOGGER.info(f"peppy version: {peppy.__version__}")
+    _LOGGER.info(f"peprs version: {version('peprs')}")
 
     agent = get_agent()
     status_db_connection = get_base_db_engine()

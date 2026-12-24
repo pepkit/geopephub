@@ -2,14 +2,20 @@
 
 from unittest import mock
 
+import pandas as pd
+import peprs
+from peprs import peppy
+
 from geopephub import metageo_pephub
 from geopephub.metageo_pephub import _upload_gse_project
 
+SAMPLES = [{"sample_name": "gsm1", "code": "007"}, {"sample_name": "gsm2", "code": ""}]
 
-class FakeProject:
-    """Stand-in for the project geofetch returns."""
 
-    description = "Data from GEO"
+def make_project():
+    """A project like the ones geofetch returns."""
+    config = {"pep_version": "2.1.0", "description": "Mouse liver"}
+    return peppy.Project().from_pandas(pd.DataFrame(SAMPLES), config=config)
 
 
 def run_one_upload():
@@ -20,9 +26,7 @@ def run_one_upload():
     log_model_dict = {"GSE100000": gse_log}
 
     with mock.patch.object(metageo_pephub, "geofetch"), mock.patch.object(
-        metageo_pephub, "run_geofetch", return_value={"gse100000_default": FakeProject()}
-    ), mock.patch.object(
-        metageo_pephub, "add_link_to_description", side_effect=lambda gse, pep: pep
+        metageo_pephub, "run_geofetch", return_value={"GSE100000_raw": make_project()}
     ):
         status = _upload_gse_project(
             agent, log_connection, log_model_dict, target="geo", tag="default"
@@ -44,3 +48,16 @@ def test_bulk_upload_still_overwrites():
     agent, _ = run_one_upload()
 
     assert agent.project.create.call_args.kwargs["overwrite"] is True
+
+
+def test_bulk_upload_sends_a_project_pepdbagent_accepts():
+    """pepdbagent takes only a peprs project, and stores the cells it holds as they are."""
+    agent, _ = run_one_upload()
+
+    sent = agent.project.create.call_args.kwargs["project"]
+    assert isinstance(sent, peprs.Project)
+    raw = sent.to_dict(raw=True, by_sample=True)
+    assert raw["samples"] == SAMPLES
+    assert raw["config"]["name"] == "gse100000"
+    assert raw["config"]["description"].startswith("Data from [GEO GSE100000](https://")
+    assert raw["config"]["description"].endswith("\nMouse liver")

@@ -275,8 +275,8 @@ def archive_update(
     ),
     start_period: str = typer.Option(
         None,
-        help="Override the delta start ['2024/09/06']. Defaults to the previous "
-        "archive's creation date. Widen it to re-pull projects earlier runs skipped",
+        help="Override the delta start ['2024/09/06']. Defaults to the day "
+        "before the previous archive. Widen it to re-pull projects earlier runs skipped",
     ),
     workers: int = typer.Option(
         4,

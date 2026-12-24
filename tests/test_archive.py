@@ -1,21 +1,32 @@
 """Offline tests for the v2 archive builder. No database, no network."""
 
+import datetime
 import os
 import tarfile
+import zipfile
 from unittest import mock
 
 import pytest
+import yaml
 from boto3.exceptions import S3UploadFailedError
 from botocore.exceptions import ClientError
+from pepdbagent.models import (
+    ProjectDict,
+    RegistryPath,
+    TarNamespaceModel,
+    TarNamespaceModelReturn,
+)
 
 from geopephub import archive
 from geopephub.archive import (
     build_archive,
     count_projects,
+    download_previous_archive,
     extract_archive,
     gse_shard,
     normalize_archive_key,
     resolve_shards,
+    sync_delta,
 )
 from geopephub.utils import create_gse_sub_name, tar_folder
 
@@ -231,6 +242,63 @@ class TestArchiveRoundTrip:
 
         with pytest.raises(ValueError):
             extract_archive(tar_path, str(tmp_path / "out"))
+
+
+class TestPreviousArchive:
+    def test_delta_starts_the_day_before(self, tmp_path, monkeypatch):
+        """pepdbagent skips the start day itself, so a later upload that day would be lost."""
+        previous = TarNamespaceModel(
+            namespace="geo",
+            file_path="geo/geo_2026_10_01.tar",
+            creation_date=datetime.datetime(2026, 10, 1, 14, 30),
+        )
+        agent = mock.MagicMock()
+        agent.namespace.get_tar_info.return_value = TarNamespaceModelReturn(
+            count=1, results=[previous]
+        )
+        s3 = mock.MagicMock()
+        monkeypatch.setattr("boto3.client", lambda *a, **k: s3)
+
+        _, start_period = download_previous_archive(agent, "geo", str(tmp_path))
+        assert start_period == "2026/09/30"
+
+
+class TestSyncDelta:
+    def test_writes_the_archive_format(self, tmp_path):
+        """Published archives hold these files, so their names and content must not drift."""
+        # ProjectDict gives the dictionary the key names of the installed pepdbagent
+        project = ProjectDict(
+            config={"pep_version": "2.1.0", "name": "gse100000", "description": "a: b"},
+            sample_dict=[
+                {"sample_name": "gsm1", "code": "007", "file": "SRA"},
+                {"sample_name": "gsm2", "code": "", "file": "x, y"},
+            ],
+            subsample_list=[[{"sample_name": "gsm1", "SRR": "SRR1"}]],
+        ).model_dump(by_alias=True)
+        agent = mock.MagicMock()
+        agent.annotation.get_projects_list.return_value = [
+            RegistryPath(namespace="geo", name="gse100000", tag="default")
+        ]
+        agent.project.get.return_value = project
+        make_pep(str(tmp_path), "gse100nnn", "gse100000")  # an older version
+
+        stats = sync_delta(agent, "geo", str(tmp_path), "2026/10/01", "2027/01/01")
+
+        assert stats == {"attempted": 1, "written": 1, "failed": []}
+        with zipfile.ZipFile(tmp_path / "gse100nnn" / "gse100000.zip") as z:
+            files = {name: z.read(name).decode() for name in z.namelist()}
+        config = yaml.safe_load(files.pop("gse100000_config.yaml"))
+        assert files == {
+            "sample_table.csv": 'sample_name,code,file\ngsm1,007,SRA\ngsm2,,"x, y"\n',
+            "subsample_table1.csv": "sample_name,SRR\ngsm1,SRR1\n",
+        }
+        assert config == {
+            "pep_version": "2.1.0",
+            "name": "gse100000",
+            "description": "a: b",
+            "sample_table": ["sample_table.csv"],
+            "subsample_table": ["subsample_table1.csv"],
+        }
 
 
 class TestBuildArchivePublish:
