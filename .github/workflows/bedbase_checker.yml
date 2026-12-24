@@ -37,6 +37,7 @@ jobs:
           POSTGRES_USER: ${{ secrets.POSTGRES_USER }}
 
       - name: Check 2 cycle before
+        if: ${{ !cancelled() }}
         run: geopephub run-checker --target bedbase --period 2 --cycle-count 2
         env:
           POSTGRES_DB: ${{ secrets.POSTGRES_DB }}
@@ -46,6 +47,7 @@ jobs:
           POSTGRES_USER: ${{ secrets.POSTGRES_USER }}
 
       - name: Check 3 cycle before
+        if: ${{ !cancelled() }}
         run: geopephub run-checker --target bedbase --period 2 --cycle-count 3
         env:
           POSTGRES_DB: ${{ secrets.POSTGRES_DB }}
@@ -55,6 +57,7 @@ jobs:
           POSTGRES_USER: ${{ secrets.POSTGRES_USER }}
 
       - name: Check 4 cycle before
+        if: ${{ !cancelled() }}
         run: geopephub run-checker --target bedbase --period 2 --cycle-count 4
         env:
           POSTGRES_DB: ${{ secrets.POSTGRES_DB }}
@@ -64,6 +67,7 @@ jobs:
           POSTGRES_USER: ${{ secrets.POSTGRES_USER }}
 
       - name: Check 5 cycle before
+        if: ${{ !cancelled() }}
         run: geopephub run-checker --target bedbase --period 2 --cycle-count 5
         env:
           POSTGRES_DB: ${{ secrets.POSTGRES_DB }}

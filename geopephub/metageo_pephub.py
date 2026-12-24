@@ -1,6 +1,6 @@
 import geofetch
 import pepdbagent
-from typing import NoReturn, Dict
+from typing import NoReturn, Dict, List, Optional
 import datetime
 import logging
 from importlib.metadata import version
@@ -17,6 +17,9 @@ from geopephub.utils import run_geofetch, add_link_to_description
 
 
 _LOGGER = logging.getLogger(__name__)
+
+# A job doesn't fail over fewer failed projects than this
+MIN_FAILURES = 3
 
 
 def add_to_queue_by_period(
@@ -146,6 +149,7 @@ def upload_queued_projects(
     if not list_of_cycles:
         _LOGGER.info("No queued cycles found. Quitting..")
 
+    problems = []
     for this_cycle in list_of_cycles:
         this_cycle.status = "processing"
         this_cycle = status_db_connection.update_upload_cycle(this_cycle)
@@ -160,21 +164,50 @@ def upload_queued_projects(
         )
 
         this_cycle.number_of_projects = status_dict.get("total")
-        # this_cycle.number_of_successes = status_dict.get("success") + status_dict.get(
-        #     "warning"
-        # )
-        this_cycle.number_of_successes = (
-            status_db_connection.get_number_samples_success(this_cycle.id)
-            + status_db_connection.get_number_samples_warnings(this_cycle.id)
-        )
-        # this_cycle.number_of_failures = status_dict.get("failure")
-        this_cycle.number_of_failures = (
-            status_db_connection.get_number_samples_failures(this_cycle.id)
-        )
+        problems.append(_finish_cycle(status_db_connection, this_cycle))
 
-        this_cycle.status = "success"
+    _raise_for_problems(problems)
 
-        status_db_connection.update_upload_cycle(this_cycle)
+
+def _finish_cycle(log_connection, cycle: CycleModel) -> Optional[str]:
+    """
+    Save the results of a cycle, then check whether too many of its projects failed.
+
+    That is at least half of the cycle, and at least MIN_FAILURES projects. It counts the
+    whole cycle, not this run, because checkers retry the few series that geofetch can
+    never read, and those fail every time. Series without data (warnings) don't count.
+
+    :param log_connection: BaseEngine object connected to db
+    :param cycle: cycle whose projects were processed
+    :return: description of the problem, or None
+    """
+    succeeded = log_connection.get_number_samples_success(cycle.id)
+    failed = log_connection.get_number_samples_failures(cycle.id)
+
+    cycle.number_of_successes = (
+        succeeded + log_connection.get_number_samples_warnings(cycle.id)
+    )
+    cycle.number_of_failures = failed
+    # The status only says that the queue was processed: with any other status the
+    # checkers queue the whole cycle again instead of retrying its failed projects.
+    cycle.status = "success"
+    log_connection.update_upload_cycle(cycle)
+
+    if failed >= MIN_FAILURES and failed >= succeeded:
+        period = f"{cycle.target} {cycle.start_period}-{cycle.end_period}"
+        return f"{period}: {failed} of {failed + succeeded} projects failed"
+    return None
+
+
+def _raise_for_problems(problems: List[Optional[str]]) -> None:
+    """
+    Fail the job if any cycle had a problem. Call it after all cycles were saved.
+
+    :param problems: results of _finish_cycle
+    """
+    problems = [problem for problem in problems if problem]
+    if problems:
+        raise UploadsFailedError("; ".join(problems))
 
 
 def _upload_gse_project(
@@ -190,7 +223,7 @@ def _upload_gse_project(
     :param log_connection: UploadStatusConnection object connected to db
     :param log_model_dict: dictionary with StatusModel (seq table model), where keys are GSEs
     :param target: namespace where project's should be added
-    :return: NoReturn
+    :return: number of projects by result
     """
     if target == "bedbase":
         geofetcher_obj = geofetch.Geofetcher(
@@ -234,6 +267,7 @@ def _upload_gse_project(
             project_dict = run_geofetch(gse, geofetcher_obj)
             _LOGGER.info("Project has been downloaded using geofetch")
         except Exception as err:
+            _LOGGER.error(f"{gse} was not fetched: {str(err)[:500]}")
             gse_log.status = "failure"
             gse_log.info = str(err)
             log_connection.upload_project_log(gse_log)
@@ -248,6 +282,7 @@ def _upload_gse_project(
             status_dict["warning"] += 1
             continue
 
+        gse_failed = False
         for prj_name in project_dict:
             prj_name_list = prj_name.split("_")
             pep_name = prj_name_list[0]
@@ -285,12 +320,17 @@ def _upload_gse_project(
                     # nobody reads, so the history is not recorded.
                     record_history=False,
                 )
-                gse_log.status = "success"
-                gse_log.info = ""
+                # A GSE can have two projects but has one status, so a success must not
+                # hide the failure of the other project from the checkers.
+                if not gse_failed:
+                    gse_log.status = "success"
+                    gse_log.info = ""
                 log_connection.upload_project_log(gse_log)
 
                 status_dict["success"] += 1
             except Exception as err:
+                _LOGGER.error(f"{target}/{pep_name}:{tag} was not uploaded: {str(err)[:500]}")
+                gse_failed = True
                 gse_log.status = "failure"
                 gse_log.info = str(err)
                 log_connection.upload_project_log(gse_log)
@@ -383,20 +423,10 @@ def check_by_date(
 
                 agent = get_agent()
 
-                status_dict = _upload_gse_project(
+                _upload_gse_project(
                     agent, status_db_connection, log_model_dict, target, tag
                 )
-                cycle_info.number_of_successes = (
-                    status_db_connection.get_number_samples_success(cycle_info.id)
-                    + status_db_connection.get_number_samples_warnings(cycle_info.id)
-                )
-                cycle_info.number_of_failures = (
-                    status_db_connection.get_number_samples_failures(cycle_info.id)
-                )
-                cycle_info.status = "success"
-
-                # cycle_info.number_of_failures = status_dict.get("failure")
-                status_db_connection.update_upload_cycle(cycle_info)
+                _raise_for_problems([_finish_cycle(status_db_connection, cycle_info)])
 
     except (CycleSuccessException, NoResultFound, IndexError):
         _LOGGER.warning("Result not found, Uploading!")
@@ -423,6 +453,10 @@ def clean_history(days: int = 90) -> None:
 
     agent = get_agent()
     agent.project.clean_history(days=days)
+
+
+class UploadsFailedError(Exception):
+    """Too many projects failed. Raised after their failures were saved for the checkers."""
 
 
 class CycleSuccessException(Exception):
