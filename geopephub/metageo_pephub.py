@@ -280,6 +280,11 @@ def _upload_gse_project(
                     overwrite=True,
                     description=project_dict[prj_name].description,
                     pep_schema=None,
+                    # These projects are generated from GEO and re-uploaded on every
+                    # run. Keeping a copy of the replaced version would cost about
+                    # twice the project's stored samples per run, for a version
+                    # nobody reads, so the history is not recorded.
+                    record_history=False,
                 )
                 gse_log.status = "success"
                 gse_log.info = ""
