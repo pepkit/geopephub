@@ -4,10 +4,6 @@ import datetime
 
 import pepdbagent
 from pepdbagent.models import TarNamespaceModel
-import pephubclient
-from pephubclient.helpers import save_pep, MessageHandler
-from pephubclient.files_manager import FilesManager
-from pephubclient.exceptions import PEPExistsError
 from pepdbagent.models import RegistryPath
 import logging
 
@@ -21,6 +17,7 @@ from geopephub.utils import (
     get_agent,
     calculate_time,
     create_gse_sub_name,
+    save_pep,
     tar_folder,
     date_today,
 )
@@ -65,7 +62,6 @@ def bunch_geo(
     """
 
     _LOGGER.info(f"pepdbagent version: {pepdbagent.__version__}")
-    _LOGGER.info(f"{pephubclient.__app_name__} version: {pephubclient.__version__}")
 
     if not destination:
         destination = os.getcwd()
@@ -125,7 +121,7 @@ def bunch_geo(
                     force=force,
                     zip=compress,
                 )
-            except PEPExistsError:
+            except FileExistsError:
                 _LOGGER.warning(f"Project {geo.name} already exists. skipping..")
 
         if tar_all:
@@ -176,7 +172,7 @@ def process_to_s3(
                 file_path = os.path.join(temp_dir, file)
                 if os.path.isfile(file_path):
                     upload_to_s3_file(file_path, destination)
-                    FilesManager.delete_file_if_exists(file_path)
+                    os.remove(file_path)
 
 
 def upload_to_s3_file(file_name: str, bucket: str = "pephub", object_name: str = None):
@@ -195,9 +191,7 @@ def upload_to_s3_file(file_name: str, bucket: str = "pephub", object_name: str =
 
     s3_client = boto3.client("s3")
     s3_client.upload_file(file_name, bucket, object_name)
-    MessageHandler.print_success(
-        f"Project was uploaded successfully to s3://{bucket}/{object_name}"
-    )
+    _LOGGER.info(f"Project was uploaded successfully to s3://{bucket}/{object_name}")
 
 
 @calculate_time

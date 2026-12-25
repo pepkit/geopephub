@@ -29,7 +29,9 @@ jobs:
 
       - name: Check cycles 1-5
         run: |
+          status=0
           for cycle in 1 2 3 4 5; do
             echo "Checking cycle $cycle..."
-            geopephub run-checker --target accbase --period 2 --cycle-count $cycle
+            geopephub run-checker --target accbase --period 2 --cycle-count $cycle || status=1
           done
+          exit $status

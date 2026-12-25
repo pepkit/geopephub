@@ -2,7 +2,9 @@ import time
 import signal
 import geofetch
 from typing import Dict
-import peppy
+import pandas as pd
+import peprs
+import yaml
 from pepdbagent import PEPDatabaseAgent
 import os
 from dotenv import load_dotenv
@@ -10,6 +12,7 @@ from functools import wraps
 import logging
 import tarfile
 import datetime
+import zipfile
 
 from geopephub.const import (
     DEFAULT_POSTGRES_USER,
@@ -93,12 +96,12 @@ def timeout(seconds_before_timeout=60):
 @timeout(240)
 def run_geofetch(
     gse: str, geofetcher_obj: geofetch.Geofetcher = None
-) -> Dict[str, peppy.Project]:
+) -> Dict[str, peprs.Project]:
     """
     geofetch wrapped in function
     :param gse: Projects GSE
     :param geofetcher_obj: object of Geofetcher class
-    :return: dict of peppys
+    :return: dict of peprs projects
     """
     if not geofetcher_obj:
         geofetcher_obj = geofetch.Geofetcher(
@@ -110,13 +113,13 @@ def run_geofetch(
     return project_dict
 
 
-def add_link_to_description(gse: str, pep: peppy.Project) -> peppy.Project:
+def add_link_to_description(gse: str, pep: peprs.Project) -> peprs.Project:
     """
     Add geo project link to the project description (Markdown format)
 
     :param gse: GSE id from GEO (e.g. GSE123456)
-    :param pep: peppy project
-    :return: peppy project
+    :param pep: peprs project
+    :return: peprs project
     """
     new_description = (
         f"Data from [GEO {gse}]({GSE_LINK.format(gse)})\n{pep.description}"
@@ -173,6 +176,51 @@ def create_gse_sub_name(name: str) -> str:
     else:
         # return name[:6] + "n" * (len_name - 6)
         return name[:-3] + "n" * 3
+
+
+def save_pep(
+    project: dict, project_path: str, force: bool = False, zip: bool = False
+) -> None:
+    """
+    Save a raw project from pepdbagent as a config file and its sample tables.
+
+    :param project: raw project, with the keys 'config', 'samples' and 'subsamples'
+    :param project_path: existing directory to save the project in
+    :param force: replace the project if it was saved before
+    :param zip: write one <name>.zip instead of a <name>/ folder
+    :return: None. Raises FileExistsError if the project was saved before
+    """
+    config = dict(project["config"])
+    name = config["name"]
+
+    # The published zips always had a list here. Tools can only load the plain name.
+    config["sample_table"] = ["sample_table.csv"] if zip else "sample_table.csv"
+    config["subsample_table"] = []
+    tables = {"sample_table.csv": project["samples"]}
+    for number, subsamples in enumerate(project["subsamples"] or [], 1):
+        file_name = f"subsample_table{number}.csv"
+        config["subsample_table"].append(file_name)
+        tables[file_name] = subsamples
+
+    files = {
+        file_name: pd.DataFrame(rows).to_csv(index=False)
+        for file_name, rows in tables.items()
+    }
+    files[f"{name}_config.yaml"] = yaml.dump(config, indent=4 if zip else 2)
+
+    target = os.path.join(project_path, f"{name}.zip" if zip else name)
+    if os.path.exists(target) and not force:
+        raise FileExistsError(f"Project was already saved: {target}")
+
+    if zip:
+        with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for file_name, text in files.items():
+                archive.writestr(file_name, text)
+    else:
+        os.makedirs(target, exist_ok=True)
+        for file_name, text in files.items():
+            with open(os.path.join(target, file_name), "w", encoding="utf-8") as f:
+                f.write(text)
 
 
 def tar_folder(folder_path: str, tar_name: str) -> str:

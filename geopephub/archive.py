@@ -11,14 +11,14 @@ import logging
 import os
 import shutil
 import tarfile
+from datetime import timedelta
 from typing import Optional, Tuple
 
 import boto3
 import pepdbagent
 from pepdbagent.models import TarNamespaceModel
-from pephubclient.helpers import save_pep
 
-from geopephub.utils import date_today, get_agent, tar_folder
+from geopephub.utils import date_today, get_agent, save_pep, tar_folder
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -190,10 +190,12 @@ def download_previous_archive(
     os.makedirs(destination, exist_ok=True)
     boto3.client("s3").download_file(bucket, key, local_path)
 
-    start_period = latest.creation_date.strftime("%Y/%m/%d")
+    # pepdbagent starts at the end of the day it is given. Go back a day, or projects
+    # updated later on the day of the previous archive would never be archived.
+    start_period = (latest.creation_date - timedelta(days=1)).strftime("%Y/%m/%d")
     _LOGGER.info(
         f"Previous archive: {key} ({latest.number_of_projects} projects, "
-        f"created {start_period})"
+        f"created {latest.creation_date:%Y/%m/%d})"
     )
     return local_path, start_period
 
@@ -211,10 +213,10 @@ def sync_delta(
 
     Filtering on last_update_date returns new *and* revised projects, so this
     single pass covers both -- provided save_pep is allowed to overwrite. v1
-    passes force=False, so revisions raise PEPExistsError and get swallowed by a
+    passes force=False, so revisions raise FileExistsError and get swallowed by a
     "skipping" warning; that is why every project revised since Sept 2024 is
     stale in the published archive. force=True here is the fix, and
-    PEPExistsError is deliberately not caught: if it fires, something is wrong
+    FileExistsError is deliberately not caught: if it fires, something is wrong
     and the run should say so.
 
     :param agent: PEPDatabaseAgent
@@ -288,7 +290,7 @@ def build_archive(
     :param namespace: namespace to archive
     :param workdir: scratch directory; needs roughly 5GB free for geo
     :param start_period: override the delta start ('YYYY/MM/DD'). Defaults to the
-        previous archive's creation date. Widen it to re-pull projects that
+        day before the previous archive. Widen it to re-pull projects that
         earlier runs skipped.
     :param workers: concurrent project fetches
     :param register: upload to S3 and write the archive row
