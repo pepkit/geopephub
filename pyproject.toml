@@ -21,9 +21,9 @@ classifiers = [
 
 [tool.poetry.dependencies]
 python = "^3.10"
-# TODO: when peprs 0.4.0 and geofetch 0.13.0 are on PyPI, use geofetch = "^0.13.0" and peprs = ">=0.4.0"
+# TODO: when geofetch 0.13.0 is on PyPI, use geofetch = "^0.13.0"
 geofetch = { git = "https://github.com/pepkit/geofetch.git", rev = "211df07d04f7a2a7001e8ec07d46482b96defc6b" }
-peprs = { url = "https://github.com/pepkit/peprs/releases/download/v0.4.0/peprs-0.4.0-cp312-cp312-manylinux_2_28_x86_64.whl" }
+peprs = ">=0.4.0"
 pepdbagent= "^0.13.2"
 #pepdbagent= { git = "https://github.com/pepkit/pepdbagent.git", branch = "dev" }
 SQLAlchemy = ">=2.0.0,<2.1.0"
